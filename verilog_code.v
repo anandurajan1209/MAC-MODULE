@@ -1,6 +1,8 @@
 `timescale 1ns / 1ps
 
-module top_matrix_gpu_system(
+module top_matrix_gpu_system #(
+    parameter [19:0] DEBOUNCE_CYCLES = 20'd1_000_000
+) (
     input clk,            // 100 MHz System Clock
     input rst_btn,        // Reset button (PB_SW1)
     input next_btn,       // Next/Save button (PB_SW0)
@@ -13,22 +15,29 @@ module top_matrix_gpu_system(
 );
 
     // --- 1. ROBUST BUTTON DEBOUNCER ---
+    (* ASYNC_REG = "TRUE" *) reg [1:0] next_sync;
     reg [19:0] d_cnt;
-    reg next_clean, next_prev;
-    wire next_press;
-
+    reg next_clean, next_press;
     always @(posedge clk) begin
-        if (next_btn == next_clean) d_cnt <= 0;
-        else begin
-            d_cnt <= d_cnt + 1;
-            if (d_cnt == 20'd1000000) begin
-                next_clean <= next_btn;
+        if (rst_btn) begin
+            next_sync <= 0;
+            d_cnt <= 0;
+            next_clean <= 0;
+            next_press <= 0;
+        end else begin
+            next_sync <= {next_sync[0], next_btn};
+            next_press <= 0;
+            if (next_sync[1] == next_clean) begin
                 d_cnt <= 0;
+            end else if (d_cnt == DEBOUNCE_CYCLES - 1'b1) begin
+                next_clean <= next_sync[1];
+                next_press <= next_sync[1];
+                d_cnt <= 0;
+            end else begin
+                d_cnt <= d_cnt + 1'b1;
             end
         end
-        next_prev <= next_clean;
     end
-    assign next_press = (next_clean == 1'b1 && next_prev == 1'b0);
 
     // --- 2. GPU MEMORY REGISTERS (Flattened 1D Arrays) ---
     reg [3:0] A [0:15];
@@ -108,7 +117,7 @@ module top_matrix_gpu_system(
     // --- 5. DYNAMIC DISPLAY CONTROLLER ---
     reg [16:0] refresh_counter;
     wire [1:0] active_digit;
-    always @(posedge clk) refresh_counter <= refresh_counter + 1;
+    always @(posedge clk) refresh_counter <= rst_btn ? 17'd0 : refresh_counter + 1'b1;
     assign active_digit = refresh_counter[16:15]; 
 
     reg [3:0] left_char, left_row, left_col;
@@ -118,20 +127,24 @@ module top_matrix_gpu_system(
   always @(*) begin
         case(state)
             // CHANGED 4'ht to 4'hd for "t"
-            S_INIT: begin left_char = 4'h5; left_row = 4'hE; left_col = 4'hd; right_val_to_convert = sw; end // "SEt"
-            S_INA:  begin left_char = 4'hA; left_row = row; left_col = col; right_val_to_convert = sw; end
-            S_INB:  begin left_char = 4'hb; left_row = row; left_col = col; right_val_to_convert = sw; end
+            S_INIT: begin left_char = 4'h5; left_row = 4'hE; left_col = 4'hd; right_val_to_convert = {8'b0, sw}; end // "SEt"
+            S_INA:  begin left_char = 4'hA; left_row = {1'b0, row}; left_col = {1'b0, col}; right_val_to_convert = {8'b0, sw}; end
+            S_INB:  begin left_char = 4'hb; left_row = {1'b0, row}; left_col = {1'b0, col}; right_val_to_convert = {8'b0, sw}; end
             // CHANGED 4'hL to 4'hf for "L"
             S_CALC: begin left_char = 4'hC; left_row = 4'hA; left_col = 4'hf; right_val_to_convert = 0; end // "CAL"
-            S_OUT:  begin left_char = 4'hC; left_row = row; left_col = col; right_val_to_convert = C[(row*4)+col]; end
+            S_OUT:  begin left_char = 4'hC; left_row = {1'b0, row}; left_col = {1'b0, col}; right_val_to_convert = C[(row*4)+col]; end
             default:begin left_char = 4'h0; left_row = 4'h0; left_col = 4'h0; right_val_to_convert = 0; end
         endcase
     end
 
     // --- 6. DECIMAL (BCD) CONVERTER ---
-    assign bcd_hundreds = right_val_to_convert / 100;
-    assign bcd_tens     = (right_val_to_convert % 100) / 10;
-    assign bcd_ones     = right_val_to_convert % 10;
+    // The largest possible result is 900. Each digit fits in four bits.
+    wire [11:0] hundreds = right_val_to_convert / 12'd100;
+    wire [11:0] tens = (right_val_to_convert % 12'd100) / 12'd10;
+    wire [11:0] ones = right_val_to_convert % 12'd10;
+    assign bcd_hundreds = hundreds[3:0];
+    assign bcd_tens = tens[3:0];
+    assign bcd_ones = ones[3:0];
 
     // --- 7. 7-SEGMENT HARDWARE DECODERS ---
     always @(*) begin
@@ -140,6 +153,7 @@ module top_matrix_gpu_system(
             2'b00: begin seg_left_an = 4'b0111; seg_left_seg = get_seg(left_char); end 
             2'b01: begin seg_left_an = 4'b1011; seg_left_seg = get_seg(left_row);  end 
             2'b10: begin seg_left_an = 4'b1101; seg_left_seg = get_seg(left_col);  end 
+            default: begin end // Blank digit
         endcase
     end
 
@@ -149,6 +163,7 @@ module top_matrix_gpu_system(
             2'b01: begin seg_right_an = 4'b1011; seg_right_seg = get_seg(bcd_hundreds); end 
             2'b10: begin seg_right_an = 4'b1101; seg_right_seg = get_seg(bcd_tens);     end 
             2'b11: begin seg_right_an = 4'b1110; seg_right_seg = get_seg(bcd_ones);     end 
+            default: begin end // Blank digit
         endcase
     end
 
@@ -173,7 +188,7 @@ endmodule
 
 
 // ========================================================================
-// SUB-MODULE: Universal 4x4 Systolic MAC Engine (100% V-2001 Compliant)
+// SUB-MODULE: Universal 4x4 parallel product and sum pipeline
 // ========================================================================
 module matrix_max4x4_gpu(
     input clk, reset,
@@ -182,10 +197,18 @@ module matrix_max4x4_gpu(
     output reg [11:0] C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15
 );
     // STAGE 1: 64 Parallel DSP Multipliers
+    function [11:0] sum4;
+        input [7:0] a, b, c, d;
+        begin
+            sum4 = {4'b0,a} + {4'b0,b} + {4'b0,c} + {4'b0,d};
+        end
+    endfunction
+
+    integer k;
     reg [7:0] P [0:63];
     always @(posedge clk) begin
         if (reset) begin
-            P[0]<=0; // System will clear on reset
+            for (k = 0; k < 64; k = k + 1) P[k] <= 0;
         end else begin
             // Row 0
             P[0] <=A0*B0;  P[1] <=A1*B4;  P[2] <=A2*B8;  P[3] <=A3*B12; // C00
@@ -213,27 +236,30 @@ module matrix_max4x4_gpu(
     // STAGE 2: 16 Parallel Adders
     always @(posedge clk) begin
         if (reset) begin
-            C0<=0; C1<=0; // Cleared
+            C0 <= 0; C1 <= 0; C2 <= 0; C3 <= 0;
+            C4 <= 0; C5 <= 0; C6 <= 0; C7 <= 0;
+            C8 <= 0; C9 <= 0; C10 <= 0; C11 <= 0;
+            C12 <= 0; C13 <= 0; C14 <= 0; C15 <= 0;
         end else begin
-            C0 <= P[0] + P[1] + P[2] + P[3];
-            C1 <= P[4] + P[5] + P[6] + P[7];
-            C2 <= P[8] + P[9] + P[10] + P[11];
-            C3 <= P[12] + P[13] + P[14] + P[15];
+            C0 <= sum4(P[0], P[1], P[2], P[3]);
+            C1 <= sum4(P[4], P[5], P[6], P[7]);
+            C2 <= sum4(P[8], P[9], P[10], P[11]);
+            C3 <= sum4(P[12], P[13], P[14], P[15]);
             
-            C4 <= P[16] + P[17] + P[18] + P[19];
-            C5 <= P[20] + P[21] + P[22] + P[23];
-            C6 <= P[24] + P[25] + P[26] + P[27];
-            C7 <= P[28] + P[29] + P[30] + P[31];
+            C4 <= sum4(P[16], P[17], P[18], P[19]);
+            C5 <= sum4(P[20], P[21], P[22], P[23]);
+            C6 <= sum4(P[24], P[25], P[26], P[27]);
+            C7 <= sum4(P[28], P[29], P[30], P[31]);
             
-            C8 <= P[32] + P[33] + P[34] + P[35];
-            C9 <= P[36] + P[37] + P[38] + P[39];
-            C10<= P[40] + P[41] + P[42] + P[43];
-            C11<= P[44] + P[45] + P[46] + P[47];
+            C8 <= sum4(P[32], P[33], P[34], P[35]);
+            C9 <= sum4(P[36], P[37], P[38], P[39]);
+            C10<= sum4(P[40], P[41], P[42], P[43]);
+            C11<= sum4(P[44], P[45], P[46], P[47]);
             
-            C12<= P[48] + P[49] + P[50] + P[51];
-            C13<= P[52] + P[53] + P[54] + P[55];
-            C14<= P[56] + P[57] + P[58] + P[59];
-            C15<= P[60] + P[61] + P[62] + P[63];
+            C12<= sum4(P[48], P[49], P[50], P[51]);
+            C13<= sum4(P[52], P[53], P[54], P[55]);
+            C14<= sum4(P[56], P[57], P[58], P[59]);
+            C15<= sum4(P[60], P[61], P[62], P[63]);
         end
     end
 endmodule

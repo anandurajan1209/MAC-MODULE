@@ -35,7 +35,7 @@ set_property PACKAGE_PIN A8 [get_ports {seg_left_an[3]}]
 set_property PACKAGE_PIN C7 [get_ports {seg_left_an[2]}]
 set_property PACKAGE_PIN C4 [get_ports {seg_left_an[1]}]
 set_property PACKAGE_PIN D5 [get_ports {seg_left_an[0]}]
-set_property IOSTANDARD LVCMOS33 [get_ports -of_objects [get_nets seg_left_an*]]
+set_property IOSTANDARD LVCMOS33 [get_ports {seg_left_an[*]}]
 
 set_property PACKAGE_PIN D7 [get_ports {seg_left_seg[0]}]
 set_property PACKAGE_PIN C5 [get_ports {seg_left_seg[1]}]
@@ -44,7 +44,7 @@ set_property PACKAGE_PIN B7 [get_ports {seg_left_seg[3]}]
 set_property PACKAGE_PIN A7 [get_ports {seg_left_seg[4]}]
 set_property PACKAGE_PIN D6 [get_ports {seg_left_seg[5]}]
 set_property PACKAGE_PIN B5 [get_ports {seg_left_seg[6]}]
-set_property IOSTANDARD LVCMOS33 [get_ports -of_objects [get_nets seg_left_seg*]]
+set_property IOSTANDARD LVCMOS33 [get_ports {seg_left_seg[*]}]
 
 # =========================================================
 # RIGHT DISPLAY (DISP2) - Shows Decimal Numbers
@@ -54,7 +54,7 @@ set_property PACKAGE_PIN E4 [get_ports {seg_right_an[3]}]
 set_property PACKAGE_PIN F3 [get_ports {seg_right_an[2]}]
 set_property PACKAGE_PIN J4 [get_ports {seg_right_an[1]}]
 set_property PACKAGE_PIN H3 [get_ports {seg_right_an[0]}]
-set_property IOSTANDARD LVCMOS33 [get_ports -of_objects [get_nets seg_right_an*]]
+set_property IOSTANDARD LVCMOS33 [get_ports {seg_right_an[*]}]
 
 set_property PACKAGE_PIN F4 [get_ports {seg_right_seg[0]}]
 set_property PACKAGE_PIN J3 [get_ports {seg_right_seg[1]}]
@@ -63,7 +63,6 @@ set_property PACKAGE_PIN C2 [get_ports {seg_right_seg[3]}]
 set_property PACKAGE_PIN B1 [get_ports {seg_right_seg[4]}]
 set_property PACKAGE_PIN H4 [get_ports {seg_right_seg[5]}]
 set_property PACKAGE_PIN D1 [get_ports {seg_right_seg[6]}]
-set_property IOSTANDARD LVCMOS33 [get_ports -of_objects [get_nets seg_right_seg*]]
+set_property IOSTANDARD LVCMOS33 [get_ports {seg_right_seg[*]}]
 
-create_clock -period 10.000 -name clk -waveform {0.000 5.000}
-create_clock -period 10.000 -name clk1 -waveform {0.000 5.000} -add [get_ports clk]
+create_clock -period 10.000 -name clk [get_ports clk]
